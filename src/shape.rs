@@ -859,35 +859,34 @@ impl ShapeWord {
                 span_rtl,
             );
         } else {
-            // Complex text path: Full grapheme iteration and attribute processing
-            let mut start_run = word_range.start;
-            let mut attrs = attrs_list.defaults();
-            for (egc_i, _egc) in word.grapheme_indices(true) {
-                let start_egc = word_range.start + egc_i;
-                let attrs_egc = attrs_list.get_span(start_egc);
-                if !attrs.compatible(&attrs_egc) {
-                    shaping.run(
-                        &mut glyphs,
-                        font_system,
-                        line,
-                        attrs_list,
-                        start_run,
-                        start_egc,
-                        span_rtl,
-                    );
-
-                    start_run = start_egc;
-                    attrs = attrs_egc;
+            // Advanced shaping returns each run in visual order. Visit runs in
+            // that same order, but always give the shaper a logical byte range.
+            let backwards = span_rtl && shaping == Shaping::Advanced;
+            let mut indices = word.grapheme_indices(true);
+            let mut graphemes = core::iter::from_fn(|| {
+                if backwards {
+                    indices.next_back()
+                } else {
+                    indices.next()
                 }
-            }
-            if start_run < word_range.end {
+            })
+            .map(|(offset, grapheme)| {
+                let start = word_range.start + offset;
+                (start..start + grapheme.len(), attrs_list.get_span(start))
+            })
+            .peekable();
+            while let Some((mut run, attrs)) = graphemes.next() {
+                while let Some((next, _)) = graphemes.next_if(|(_, next)| attrs.compatible(next)) {
+                    run.start = min(run.start, next.start);
+                    run.end = max(run.end, next.end);
+                }
                 shaping.run(
                     &mut glyphs,
                     font_system,
                     line,
                     attrs_list,
-                    start_run,
-                    word_range.end,
+                    run.start,
+                    run.end,
                     span_rtl,
                 );
             }

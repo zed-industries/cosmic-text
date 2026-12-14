@@ -1,4 +1,6 @@
-use cosmic_text::{fontdb, Attrs, Buffer, Direction, FontSystem, Metrics, Shaping, Wrap};
+use cosmic_text::{
+    fontdb, Attrs, Buffer, Direction, Family, FontSystem, Metrics, Shaping, Weight, Wrap,
+};
 
 fn font_system() -> FontSystem {
     let mut font_system =
@@ -27,6 +29,48 @@ fn make_buffer(font_system: &mut FontSystem, text: &str, direction: Direction) -
     buffer.set_text(text, &Attrs::new(), Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
     buffer
+}
+
+#[test]
+fn styled_rtl_word_keeps_its_cluster_order() {
+    let mut font_system = font_system();
+    let regular = Attrs::new().family(Family::Name("Noto Sans Arabic"));
+    let bold = regular.clone().weight(Weight::BOLD);
+    for direction in [Direction::RightToLeft, Direction::LeftToRight] {
+        for (prefix, styled, suffix) in [("آیفو", "ن", ""), ("آ", "یف", "ون")] {
+            let mut buffer = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
+            buffer.set_direction(direction);
+            buffer.set_wrap(Wrap::None);
+            buffer.set_rich_text(
+                [
+                    (prefix, regular.clone()),
+                    (styled, bold.clone()),
+                    (suffix, regular.clone()),
+                ],
+                &regular,
+                Shaping::Advanced,
+                None,
+            );
+            buffer.shape_until_scroll(&mut font_system, false);
+
+            // Layout walks the line in paragraph order. Check physical positions
+            // instead, counting letters with several glyphs as one cluster.
+            let run = buffer.layout_runs().next().unwrap();
+            assert!(run.glyphs.iter().all(|g| g.glyph_id != 0));
+            let mut clusters = run
+                .glyphs
+                .iter()
+                .map(|g| (g.start, g.x))
+                .collect::<Vec<_>>();
+            clusters.dedup_by_key(|(start, _)| *start);
+            clusters.sort_by_key(|(start, _)| *start);
+            assert_eq!(clusters.len(), "آیفون".chars().count());
+            assert!(
+                clusters.windows(2).all(|pair| pair[0].1 > pair[1].1),
+                "{direction:?}, bold {styled}: {clusters:?}"
+            );
+        }
+    }
 }
 
 #[test]
